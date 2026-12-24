@@ -1370,6 +1370,47 @@ const Input = {
   }
 };
 
+/**
+ * Full screen. Esc leaves full screen as well as pausing, so the choice is remembered:
+ * leaving in the middle of play pauses the game, and Resume fills the screen again.
+ */
+const Full = {
+  root: document.documentElement, want: false, auto: true, out: false, left: -1e4, hint: 0, o: {},
+  get on() { return !!(document.fullscreenElement || document.webkitFullscreenElement); },
+  get can() { return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) && (this.root.requestFullscreen || this.root.webkitRequestFullscreen)); },
+  /** iPhones have no full screen for pages, but a game opened from the Home Screen has no browser bars. */
+  get shown() { return this.can || (/iPhone|iPod/.test(navigator.userAgent) && !navigator.standalone); },
+  get label() { return this.hint ? 'Tap Share, then Add to Home Screen' : this.on ? 'Exit full screen' : this.want ? 'Stay out of full screen' : 'Full screen'; },
+  /** Options: playing() and pause() for the game, touch() for phones, landscape to turn the screen, keys to capture. */
+  init(o) {
+    this.o = o; const changed = () => this.changed();
+    for (const t of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(t, changed);
+    document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement) this.left = performance.now(); });
+    addEventListener('keydown', e => { if (e.key === 'Escape' && o.playing()) this.left = performance.now(); }, true); this.refresh();
+  },
+  enter() {
+    const was = this.want, no = () => { this.want = was; this.refresh(); }; this.want = true;
+    try {
+      const p = (this.root.requestFullscreen || this.root.webkitRequestFullscreen).call(this.root, { navigationUI: 'hide' });
+      if (p && p.then) p.then(() => { const s = screen.orientation, k = navigator.keyboard; if (this.o.landscape && this.o.touch() && s && s.lock) s.lock('landscape').catch(() => { }); if (this.o.keys && k && k.lock) k.lock(this.o.keys).catch(() => { }); }).catch(no);
+    } catch (e) { no(); /* the browser said no, play in the page */ }
+  },
+  toggle() {
+    if (!this.can) { clearTimeout(this.hint); this.hint = setTimeout(() => { this.hint = 0; this.refresh(); }, 7000); }
+    else if (this.on) { this.want = false; this.out = true; (document.exitFullscreen || document.webkitExitFullscreen).call(document); }
+    else if (this.want) this.want = false; else { this.enter(); return; }
+    this.refresh();
+  },
+  /** Call when play starts or resumes. Phones go full screen the first time without being asked. */
+  resume() { if (this.can && !this.on && (this.want || (this.auto && this.o.touch()))) this.enter(); },
+  changed() {
+    this.auto = false; if (this.on) this.want = true;
+    else if (!this.out) { if (this.o.playing()) { this.left = performance.now(); this.o.pause(); } else if (!document.pointerLockElement && performance.now() - this.left > 3000) this.want = false; }
+    this.out = false; this.refresh();
+  },
+  refresh() { for (const b of document.querySelectorAll('[data-full]')) { b.style.display = this.shown ? '' : 'none'; b.textContent = this.label; } }
+};
+
 /* ===== 13. Interface ====================================================== */
 const UI = {
   screens: ['loading', 'menu', 'pause', 'settings', 'credits', 'doc', 'keypad', 'breaker', 'inv', 'over', 'win'], cur: 'loading', cache: {},
@@ -1410,7 +1451,7 @@ const UI = {
     const q = P.hidden ? P.hidden.out : P.pos; x.save(); x.translate(ox + q.x / CELL * S, oz + q.z / CELL * S); x.rotate(-P.yaw); x.fillStyle = '#fff'; x.beginPath(); x.moveTo(0, -15); x.lineTo(10, 11); x.lineTo(0, 5); x.lineTo(-10, 11); x.fill(); x.restore(); x.fillStyle = '#9a9588'; x.textAlign = 'left'; x.font = '500 24px "Barlow Condensed", Arial'; x.fillText('White arrow: you.  Red circle: objective.  Red door: locked.', ox + 4 * S, oz + 26.9 * S);
   },
   pause() { if (G.mode !== 'play') return; G.mode = 'pause'; Input.clear(); $('pauseObj').textContent = Missions.text(); $('bReload').hidden = !store.get('save'); this.show('pause'); Input.unlock(); setTimeout(() => { if (G.mode === 'pause') Sound.suspend(true); }, 60); },
-  resume() { Sound.suspend(false); this.close(); },
+  resume() { Sound.suspend(false); this.close(); Full.resume(); },
   menu() { G.mode = 'menu'; Sound.suspend(false); Sound.quiet(); Sound.loop('drone', .5, 1); $('bContinue').hidden = !store.get('save'); this.show('menu'); this.fade(0, 1); Input.unlock(); Director.clearGhosts(); Ext.hide(); G.finale = false; N.vanish(1e9); },
   settings(back) { this.back = back; $('sVol').value = settings.vol; $('sMus').value = settings.mus; $('sSens').value = settings.sens; $('sBri').value = settings.bri; $('sQual').value = settings.qual; $('sMute').checked = settings.mute; $('sFlash').checked = settings.calm; this.show('settings'); },
   /** Keyboard handling while a panel is open. Returns true when the key was used. */
@@ -1418,13 +1459,15 @@ const UI = {
     if (c === 'doc' && (k === 'Escape' || k === 'e' || k === 'E')) { this.docClose(); return true; } if (k === 'Escape' || (c === 'inv' && (k === 'Tab' || k === 'i' || k === 'm'))) { if (['keypad', 'breaker', 'inv'].includes(c)) { this.close(); return true; } if (c === 'pause') { this.resume(); return true; } if (c === 'settings') { this.show(this.back); return true; } if (c === 'credits') { this.show('menu'); return true; } } return false; },
   init() {
     const on = (id, f) => $(id).addEventListener('click', () => { Sound.init(); Sound.play('click', null, .7); f(); }); const go = s => { this.fullscreen(); startGame(s); };
-    on('bStart', () => go(null)); on('bContinue', () => go(store.get('save'))); on('bSettings', () => this.settings('menu')); on('bPSettings', () => { Sound.suspend(false); this.settings('pause'); }); on('bSetBack', () => this.show(this.back)); on('bCredits', () => this.show('credits')); on('bCredBack', () => this.show('menu')); on('bResume', () => this.resume()); on('bReload', () => { Sound.suspend(false); startGame(store.get('save')); }); on('bQuit', () => this.menu()); on('bDoc', () => this.docClose()); on('bKpBack', () => this.close()); on('bBrBack', () => this.close()); on('bBrMain', () => this.brMain()); on('bInvBack', () => this.close()); on('bRetry', () => startGame(store.get('save'))); on('bOverQuit', () => this.menu()); on('bAgain', () => go(null)); on('bWinQuit', () => this.menu());
+    on('bStart', () => go(null)); on('bContinue', () => go(store.get('save'))); on('bSettings', () => this.settings('menu')); on('bPSettings', () => { Sound.suspend(false); this.settings('pause'); }); on('bSetBack', () => this.show(this.back)); on('bCredits', () => this.show('credits')); on('bCredBack', () => this.show('menu')); on('bResume', () => this.resume()); on('bReload', () => { Sound.suspend(false); go(store.get('save')); }); on('bQuit', () => this.menu()); on('bFull', () => Full.toggle()); on('bPFull', () => Full.toggle()); on('bDoc', () => this.docClose()); on('bKpBack', () => this.close()); on('bBrBack', () => this.close()); on('bBrMain', () => this.brMain()); on('bInvBack', () => this.close()); on('bRetry', () => go(store.get('save'))); on('bOverQuit', () => this.menu()); on('bAgain', () => go(null)); on('bWinQuit', () => this.menu());
     $('kpKeys').innerHTML = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0'].map(k => `<button type="button" data-k="${k}">${k === 'del' ? 'Clear' : k}</button>`).join(''); $('kpKeys').addEventListener('click', e => { const k = e.target.dataset.k; if (k) this.kpPress(k); }); $('brRow').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const i = +b.dataset.i; this.brOn[i] = !this.brOn[i]; Sound.play('latch'); this.brDraw(); });
     $('inv').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.tab) { Sound.play('paper', null, .5); this.inventory(b.dataset.tab); } else if (b.dataset.doc) this.doc(b.dataset.doc); else if (b.dataset.use) { b.dataset.use === 'bat' ? P.reload() : P.heal(); this.inventory(); } });
     const bind = (id, k, f) => $(id).addEventListener('input', e => { settings[k] = f(e.target); store.set('settings', settings); Sound.levels(); Render.quality(); }); for (const [i, k] of [['sVol', 'vol'], ['sMus', 'mus'], ['sSens', 'sens'], ['sBri', 'bri']]) bind(i, k, t => +t.value); bind('sQual', 'qual', t => t.value); bind('sMute', 'mute', t => t.checked); bind('sFlash', 'calm', t => t.checked);
     if (IS_TOUCH) document.body.classList.add('touch');
+    Full.init({ playing: () => G.mode === 'play', pause: () => this.pause(), touch: () => IS_TOUCH, landscape: true });
   },
-  fullscreen() { if (!IS_TOUCH) return; try { const d = document.documentElement, p = d.requestFullscreen && d.requestFullscreen({ navigationUI: 'hide' }); if (p) p.then(() => { const o = screen.orientation; o && o.lock && o.lock('landscape').catch(() => {}); }).catch(() => {}); } catch (e) { /* not available on iPhone */ } if (innerHeight > innerWidth) setTimeout(() => this.toast('Turn your phone sideways for the best view'), 2500); },
+  /** Fills the screen when play starts, and reminds phones to turn sideways. */
+  fullscreen() { Full.resume(); if (IS_TOUCH && innerHeight > innerWidth) setTimeout(() => this.toast('Turn your phone sideways for the best view'), 2500); },
   /** Heart monitor, meters and battery. */
   hud(dt) {
     const c = $('ecg'), x = c.getContext('2d'), v = P.fear / 100; this.ex = (this.ex || 0) + dt * 95; if (P.pulse) { this.beatAt = this.ex; P.pulse = 0; } if (this.ex >= 220) { this.ex -= 220; this.beatAt -= 220; this.py = null; } const q = (this.ex - (this.beatAt ?? -99)) / 5.2, y = 32 - (q > 0 && q < 1 ? Math.sin(q * Math.PI) * 6 : q < 2 && q >= 1 ? -Math.sin((q - 1) * Math.PI) * 7 : q >= 2 && q < 3 ? Math.sin((q - 2) * Math.PI) * 27 : q >= 3 && q < 4 ? -Math.sin((q - 3) * Math.PI) * 14 : q >= 5 && q < 7 ? Math.sin((q - 5) * Math.PI / 2) * 6 : 0) * (.6 + v * .4); x.clearRect(this.ex, 0, 26, 56); if (this.py != null) { x.strokeStyle = `rgb(${lerp(150, 255, v)},${lerp(205, 50, v)},${lerp(165, 36, v)})`; x.lineWidth = 2.4; x.beginPath(); x.moveTo(this.px, this.py); x.lineTo(this.ex, y); x.stroke(); } this.px = this.ex; this.py = y;
