@@ -14,6 +14,12 @@ npx serve .
 
 There is no build step. Everything the game needs is in this folder.
 
+## Install it
+
+On the [live page](https://claudejatin1.github.io/horror-hospital/), choose **Install app** or **Add to Home screen** in the browser menu. On an iPhone use Share, then *Add to Home Screen*. The game gets its own icon, opens full screen and works offline.
+
+`sw.js` fetches new files whenever there is a connection, so it needs no change when the game is updated.
+
 ## Controls
 
 | Action | Desktop | Phone |
@@ -36,6 +42,7 @@ Landscape is recommended on phones. Settings has volume, mute, look sensitivity,
 | --- | --- |
 | `index.html` | Page structure, HUD, touch controls and menus |
 | `style.css` | Interface styles and responsive layout |
+| `manifest.webmanifest`, `sw.js`, `icons/` | Installing the game and playing it offline |
 | `game.js` | The game. The numbered contents list at the top maps the sections |
 | `vendor/three.min.js` | Three.js r170, bundled as a plain script (MIT) |
 | `fonts/` | Anton and Barlow Condensed (SIL OFL), Special Elite (Apache 2.0) |
